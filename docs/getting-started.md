@@ -179,7 +179,7 @@ temperatures and power draw without reducing performance. Requires the
 `ryzen_smu` kernel module (optional — see [Installation](installation.md)).
 
 CO values are volatile — they reset on reboot and sleep. The daemon reapplies
-it automatically on startup and resume while the override is active.
+them automatically on startup and resume while the override is active.
 
 ```sh
 # Check current CO value

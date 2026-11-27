@@ -61,9 +61,10 @@ should include tests for any new behavior.
 - `internal/cli` — fully unit-testable; covers color parsing, dryrun output
 - `internal/hid` — tests cover sysfs parsing; writes are tested via pipe-backed
   mock devices
-- `internal/daemon` — state persistence is tested; server dispatch and button
-  watcher require hardware or an evdev mock
-- `cmd/` — no unit tests; integration tested manually against hardware
+- `internal/daemon` — state persistence, server dispatch, and sysfs apply paths
+  (fake sysfs tree) are tested; the button watcher requires hardware or an evdev mock
+- `cmd/` — unit tests cover presets, setup, and tablet commands; the rest is
+  integration tested manually against hardware
 
 ---
 

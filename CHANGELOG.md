@@ -27,7 +27,7 @@ release-notes.md (gitignored) is the scratch file for the next entry.
   at every temperature; a flat 50% curve no longer replaces it.
 - **Permissions:** the boot service and udev rules now run
   `z13ctl-plus setup --perms-only`, so all three grant the same files (udev
-  now also covers every battery, cpufreq and `ryzen_smu` module loads).
+  now also covers every battery, cpufreq and `ryzen_smu` module load).
   `setup` remembers `--group` and `--undervolt` in
   `/etc/z13ctl-plus/setup.conf`; package upgrades no longer reset a custom
   group or disable the permissions service on RPM.

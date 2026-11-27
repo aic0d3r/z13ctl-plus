@@ -159,7 +159,7 @@ SetMode(zone 1)  -- 1 packet:  set color/mode for lightbar
 Commit()         -- 2 packets: latch the zone 1 change
 ```
 
-Total: 11 packets per full update. Init and SetPower/SetBrightness are sent
+Total: 12 packets per full update. Init and SetPower/SetBrightness are sent
 once per session. SetMode and Commit must be sent once for each zone you want
 to update.
 
