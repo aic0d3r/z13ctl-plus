@@ -3,6 +3,13 @@
 All notable changes. Newest first. Bodies mirror the GitHub release notes;
 release-notes.md (gitignored) is the scratch file for the next entry.
 
+## v2.7.1 (2026-11-29)
+
+- **Fixed:** switching the refresh rate (drawer, presets, `refresh --set`) no
+  longer resets the panel to 2560x1600; the current resolution is kept, and the
+  native mode is used only when that resolution has no mode at the requested
+  rate (#2).
+
 ## v2.7.0 (2026-11-27)
 
 - The daemon reports when saved overrides are not applied (`tuning_error` in
