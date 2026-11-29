@@ -6,10 +6,10 @@ package cli
 // at that resolution. kscreen-doctor is the Plasma/Wayland tool for atomic
 // mode setting; it is unprivileged and present on every Plasma 6 system.
 //
-// Mode specification uses resolution@rate (mode IDs are unstable across
-// kscreen reconfigurations). We hardcode 2560x1600 because it is the only
-// native resolution worth switching refresh rate for — lower resolutions are
-// GPU-scaled and have no battery benefit.
+// Mode specification uses resolution@rate: mode IDs are unstable across
+// kscreen reconfigurations and kscreen-doctor rejects a bare "@rate". A
+// refresh change therefore keeps the panel's current resolution, falling back
+// to the native 2560x1600 only when that resolution has no mode at the rate.
 
 import (
 	"bytes"
@@ -117,6 +117,10 @@ type kscreenOutput struct {
 	Modes         []struct {
 		ID          string  `json:"id"`
 		RefreshRate float64 `json:"refreshRate"`
+		Size        struct {
+			Width  int `json:"width"`
+			Height int `json:"height"`
+		} `json:"size"`
 	} `json:"modes"`
 }
 
@@ -181,6 +185,31 @@ func parseInternalDisplay(out []byte) (InternalDisplayState, bool) {
 	return InternalDisplayState{}, false
 }
 
+// refreshModeQuery returns the kscreen-doctor mode query for hz that keeps
+// the panel's current resolution, or nativeMode when that resolution has no
+// hz mode or eDP-1 is missing. kscreen-doctor matches a query against
+// "<w>x<h>@<rounded Hz>" only, so the resolution must be sent explicitly.
+func refreshModeQuery(out []byte, hz int) string {
+	resolution := ""
+	available := map[string]bool{}
+	for _, o := range parseKScreen(out) {
+		if o.Name != outputName {
+			continue
+		}
+		for _, m := range o.Modes {
+			size := fmt.Sprintf("%dx%d", m.Size.Width, m.Size.Height)
+			available[fmt.Sprintf("%s@%d", size, int(math.Round(m.RefreshRate)))] = true
+			if m.ID == o.CurrentModeID {
+				resolution = size
+			}
+		}
+	}
+	if query := fmt.Sprintf("%s@%d", resolution, hz); resolution != "" && available[query] {
+		return query
+	}
+	return fmt.Sprintf("%s@%d", nativeMode, hz)
+}
+
 // ApplyInternalDisplay changes only the non-zero internal-panel properties in
 // one KScreen transaction. External outputs are never included.
 func ApplyInternalDisplay(scale float64, rotation string, hz int) error {
@@ -203,7 +232,14 @@ func ApplyInternalDisplay(scale float64, rotation string, hz int) error {
 		if !slices.Contains(supportedRefreshRates, hz) {
 			return fmt.Errorf("unsupported refresh rate %d (valid: %v)", hz, supportedRefreshRates)
 		}
-		args = append(args, "output."+outputName+".mode."+fmt.Sprintf("%s@%d", nativeMode, hz))
+		mode := fmt.Sprintf("%s@%d", nativeMode, hz)
+		readCtx, cancelRead := context.WithTimeout(context.Background(), refreshTimeout)
+		out, err := kscreenCommand(readCtx, "-j").Output()
+		cancelRead()
+		if err == nil {
+			mode = refreshModeQuery(out, hz)
+		}
+		args = append(args, "output."+outputName+".mode."+mode)
 	}
 	if len(args) == 0 {
 		return nil

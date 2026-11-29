@@ -44,13 +44,13 @@ func TestDisplayIntentValidation(t *testing.T) {
 }
 
 // fakeKScreen installs a kscreen-doctor stub reporting the scale in
-// $Z13CTL_SCALE (panel enabled unless $Z13CTL_PANEL is "false") and
-// recording apply arguments in the returned file.
+// $Z13CTL_SCALE (panel enabled unless $Z13CTL_PANEL is "false"; its modes are
+// 1920x1200 at 180 and 60 Hz) and recording apply arguments in the returned file.
 func fakeKScreen(t *testing.T, scale string) string {
 	t.Helper()
 	dir := t.TempDir()
 	argsPath := filepath.Join(dir, "args")
-	script := "#!/bin/sh\nif [ \"$1\" = \"-j\" ]; then\n  printf '{\"outputs\":[{\"name\":\"eDP-1\",\"enabled\":%s,\"currentModeId\":\"1\",\"scale\":%s,\"rotation\":2,\"modes\":[{\"id\":\"1\",\"refreshRate\":180.0}]}]}' \"${Z13CTL_PANEL:-true}\" \"$Z13CTL_SCALE\"\n  exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$Z13CTL_ARGS\"\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"-j\" ]; then\n  printf '{\"outputs\":[{\"name\":\"eDP-1\",\"enabled\":%s,\"currentModeId\":\"1\",\"scale\":%s,\"rotation\":2,\"modes\":[{\"id\":\"1\",\"refreshRate\":180.0,\"size\":{\"width\":1920,\"height\":1200}},{\"id\":\"2\",\"refreshRate\":59.88,\"size\":{\"width\":1920,\"height\":1200}}]}]}' \"${Z13CTL_PANEL:-true}\" \"$Z13CTL_SCALE\"\n  exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$Z13CTL_ARGS\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "kscreen-doctor"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +169,16 @@ func TestHandleRefreshRateRefusesWhilePanelOff(t *testing.T) {
 	}
 	if d.display.refresh != 0 {
 		t.Fatalf("refused request stored intent %d Hz", d.display.refresh)
+	}
+}
+
+func TestReconcileDisplayRefreshKeepsResolution(t *testing.T) {
+	// The fake panel runs 1920x1200@180; a 60 Hz intent must not bump it to 1600p.
+	argsPath := fakeKScreen(t, "1.75")
+	d := &Daemon{}
+	d.display.refresh = 60
+	if got, want := reconcileArgs(t, d, argsPath, "tablet"), "output.eDP-1.mode.1920x1200@60"; got != want {
+		t.Fatalf("kscreen-doctor args = %q, want %q", got, want)
 	}
 }
 

@@ -68,6 +68,43 @@ func TestApplyInternalDisplayUnsupported(t *testing.T) {
 	}
 }
 
+func TestRefreshModeQuery(t *testing.T) {
+	t.Parallel()
+	mode := func(id string, w, h int, hz float64) string {
+		return fmt.Sprintf(`{"id":%q,"refreshRate":%g,"size":{"width":%d,"height":%d}}`, id, hz, w, h)
+	}
+	panel := func(current string, modes ...string) string {
+		return kscreenJSON(`{"name":"eDP-1","enabled":true,"currentModeId":"` + current + `","scale":1.5,"rotation":1,"modes":[` + strings.Join(modes, ",") + `]}`)
+	}
+	modes := []string{
+		mode("52", 2560, 1600, 180), mode("53", 2560, 1600, 60),
+		mode("54", 1920, 1200, 180), mode("68", 1920, 1200, 59.88), // rounds to the "@60" name
+		mode("77", 1280, 720, 59.85),
+	}
+	cases := []struct {
+		name string
+		out  string
+		hz   int
+		want string
+	}{
+		{"keeps 1200p going to 60", panel("54", modes...), 60, "1920x1200@60"},
+		{"keeps 1200p going to 180", panel("68", modes...), 180, "1920x1200@180"},
+		{"keeps native", panel("53", modes...), 180, "2560x1600@180"},
+		{"no mode at that rate falls back to native", panel("77", modes...), 180, "2560x1600@180"},
+		{"no sizes falls back to native", kscreenOut("eDP-1", true, "52", 1.5, 1), 60, "2560x1600@60"},
+		{"no eDP-1", kscreenOut("HDMI-A-1", true, "53", 1, 1), 60, "2560x1600@60"},
+		{"unreadable", "", 60, "2560x1600@60"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := refreshModeQuery([]byte(tc.out), tc.hz); got != tc.want {
+				t.Errorf("refreshModeQuery(%d Hz) = %q, want %q", tc.hz, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSummarizeDisplays(t *testing.T) {
 	t.Parallel()
 	var (
