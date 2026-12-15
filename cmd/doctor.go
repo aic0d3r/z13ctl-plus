@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -110,25 +111,79 @@ func (d *doctor) checkGroup(group string) {
 	d.ok("user %s is in group %s", me.Username, group)
 }
 
+// checkWritable verifies every controlled file carries the intended grant: the
+// configured group owns it and the group bits are set. It deliberately does not
+// use access(2), which answers "can this process write right now" — always yes
+// under sudo — and therefore hides a file the tool needs but setup never
+// granted. Verifying ownership and mode instead reports the same problem for
+// every user and needs no privileges.
 func (d *doctor) checkWritable(cfg setupConfig) {
-	var denied []string
-	targets := permissionTargets(cfg.Undervolt)
-	for _, t := range targets {
-		if syscall.Access(t.Path, 2 /* W_OK */) != nil {
-			denied = append(denied, t.Path)
-		}
-	}
-	if len(denied) == 0 {
-		d.ok("all %d controlled files are writable", len(targets))
+	g, err := user.LookupGroup(cfg.Group)
+	if err != nil {
+		// checkGroup already failed on the missing group. Say so here instead of
+		// printing a grant count that was never verified.
+		d.warn("write access not verified: group %q not found", cfg.Group)
 		return
 	}
-	shown := denied[:min(len(denied), 5)]
-	more := ""
-	if len(denied) > len(shown) {
-		more = fmt.Sprintf(" (+%d more)", len(denied)-len(shown))
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		d.warn("write access not verified: group %q has non-numeric gid %q", cfg.Group, g.Gid)
+		return
 	}
-	d.fail("sudo z13ctl-plus setup --perms-only (or log in again after a group change)",
-		"%d file(s) not writable: %s%s", len(denied), strings.Join(shown, ", "), more)
+	var problems []string
+	targets := permissionTargets(cfg.Undervolt)
+	checked := 0
+	for _, t := range targets {
+		fi, statErr := os.Stat(t.Path)
+		if statErr != nil {
+			continue // vanished since the scan, as in setup
+		}
+		checked++
+		if reason := grantDeviation(fi, gid, t.Bits); reason != "" {
+			problems = append(problems, t.Path+reason)
+		}
+	}
+	switch {
+	case len(problems) > 0:
+		shown := problems[:min(len(problems), 5)]
+		more := ""
+		if len(problems) > len(shown) {
+			more = fmt.Sprintf(" (+%d more)", len(problems)-len(shown))
+		}
+		d.fail("sudo z13ctl-plus setup --perms-only",
+			"%d file(s) not granted to %s: %s%s", len(problems), cfg.Group, strings.Join(shown, ", "), more)
+	case checked == 0:
+		// Nothing on disk to compare: reporting "all 0 files are granted" would
+		// read as success on a machine where setup granted nothing.
+		d.warn("no controlled files present to check")
+	default:
+		d.ok("all %d controlled files are granted to %s", checked, cfg.Group)
+	}
+}
+
+// grantDeviation reports why fi is not granted to gid with mode bits bits, or
+// "" when it is. Metadata it cannot read counts as a problem, never as a pass.
+func grantDeviation(fi fs.FileInfo, gid int, bits fs.FileMode) string {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return " (owner group unknown)"
+	}
+	if int(st.Gid) != gid {
+		return fmt.Sprintf(" (group %d, want %s)", st.Gid, groupName(gid))
+	}
+	if fi.Mode().Perm()&bits != bits {
+		return fmt.Sprintf(" (missing g+%s)", modeLetters(bits))
+	}
+	return ""
+}
+
+// groupName resolves a gid to a name for diagnostics, falling back to the
+// number when the group is unknown.
+func groupName(gid int) string {
+	if g, err := user.LookupGroupId(strconv.Itoa(gid)); err == nil {
+		return g.Name
+	}
+	return strconv.Itoa(gid)
 }
 
 func (d *doctor) checkDaemon() *api.State {

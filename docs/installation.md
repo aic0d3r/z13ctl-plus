@@ -358,6 +358,15 @@ The udev rules, the boot service, and `setup` all apply one list of files, so
 they always grant the same access. Inspect the service with
 `systemctl cat z13ctl-plus-perms.service`.
 
+!!! note "Two paths for the performance profile"
+    The profile attribute is either a per-driver `platform-profile` class device
+    (`/sys/class/platform-profile/*/profile`, which udev can see) or — on machines
+    where no class device exists — the ACPI aggregate
+    `/sys/firmware/acpi/platform_profile`, which is a plain kernel attribute with no
+    udev device behind it. `z13ctl-plus` writes whichever one exists and `setup`
+    grants both, so the profile keeps working after a reboot either way. The boot
+    service is what re-grants the aggregate, since no udev rule can match it.
+
 !!! warning "Undervolt access is opt-in"
     Undervolting writes raw commands to `ryzen_smu`. With `--undervolt`, any
     member of the group can send arbitrary SMU commands, so the -40 Curve

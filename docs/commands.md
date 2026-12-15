@@ -546,7 +546,8 @@ z13ctl-plus status
 ## doctor
 
 Check the installation and print a fix for every problem: group membership,
-write access to every controlled file, udev rules, the permissions service,
+whether every controlled file is owned by the configured group with the group
+permissions `setup` grants, udev rules, the permissions service,
 the daemon (and a running upstream `z13ctl` daemon), saved overrides that are
 not applied, `ryzen_smu` (loaded, access granted, right fork), and kernel
 support. Exits non-zero when something fails.
@@ -554,6 +555,18 @@ support. Exits non-zero when something fails.
 ```sh
 z13ctl-plus doctor
 ```
+
+!!! note "Access checks compare against the configured group"
+    Doctor compares each controlled file's owner group and mode against the group
+    saved in `/etc/z13ctl-plus/setup.conf`, instead of asking whether the current
+    process happens to be able to write. The result is therefore identical under
+    `sudo` and for any member of that group, and a file that is wrong is reported
+    with the reason (`(group 0, want users)` or `(missing g+w)`).
+
+    **Behaviour change:** an installation whose files were granted through a
+    *different* group than the saved one — or that was set up before this check
+    existed — is now reported as not granted. Run `sudo z13ctl-plus setup
+    --perms-only` once to bring it in line.
 
 ---
 
