@@ -165,6 +165,19 @@ type permTarget struct {
 	Bits fs.FileMode
 }
 
+// sysfsRoot prefixes every sysfs path permissionTargets() scans. It is empty
+// in production; tests point it at a fake tree so they never touch the real
+// /sys (see setup_test.go).
+var sysfsRoot = ""
+
+// sysPath resolves a /sys (or /dev) path against sysfsRoot.
+func sysPath(pattern string) string {
+	if sysfsRoot == "" {
+		return pattern
+	}
+	return filepath.Join(sysfsRoot, pattern)
+}
+
 // permissionTargets lists every existing file z13ctl-plus writes. Raw
 // ryzen_smu command files are included only with undervolt: any group member
 // could send arbitrary SMU commands through them, bypassing the -40 cap.
@@ -179,17 +192,24 @@ func permissionTargets(undervolt bool) []permTarget {
 		}
 	}
 	add(0o020,
-		"/sys/class/platform-profile/*/profile",
-		"/sys/class/power_supply/*/charge_control_end_threshold",
-		"/sys/class/firmware-attributes/asus-armoury/attributes/boot_sound/current_value",
-		"/sys/class/firmware-attributes/asus-armoury/attributes/panel_overdrive/current_value",
-		"/sys/devices/platform/asus-nb-wmi/ppt_*",
-		"/sys/devices/system/cpu/cpufreq/boost",
-		"/sys/devices/system/cpu/cpufreq/policy*/scaling_min_freq",
-		"/sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference",
+		// The ACPI aggregate is what cli.FindProfilePath() writes when no
+		// platform-profile class device exposes a profile file — kernels without
+		// the per-driver platform-profile class have no /sys/class/platform-profile
+		// at all (6.12 on the Z13). The aggregate is an attribute group on the ACPI
+		// kobject (drivers/acpi/platform_profile.c), not a device, so no udev rule
+		// can grant it: only this list and the boot service can.
+		sysPath("/sys/class/platform-profile/*/profile"),
+		sysPath("/sys/firmware/acpi/platform_profile"),
+		sysPath("/sys/class/power_supply/*/charge_control_end_threshold"),
+		sysPath("/sys/class/firmware-attributes/asus-armoury/attributes/boot_sound/current_value"),
+		sysPath("/sys/class/firmware-attributes/asus-armoury/attributes/panel_overdrive/current_value"),
+		sysPath("/sys/devices/platform/asus-nb-wmi/ppt_*"),
+		sysPath("/sys/devices/system/cpu/cpufreq/boost"),
+		sysPath("/sys/devices/system/cpu/cpufreq/policy*/scaling_min_freq"),
+		sysPath("/sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference"),
 	)
 	// hwmon numbers are unstable; match by device name.
-	hwmonDirs, _ := filepath.Glob("/sys/class/hwmon/*")
+	hwmonDirs, _ := filepath.Glob(sysPath("/sys/class/hwmon/*"))
 	for _, dir := range hwmonDirs {
 		nameBytes, err := os.ReadFile(dir + "/name")
 		if err != nil {
@@ -203,17 +223,17 @@ func permissionTargets(undervolt bool) []permTarget {
 		}
 	}
 	if undervolt {
-		add(0o020, smuDir+"/smu_args", smuDir+"/mp1_smu_cmd")
+		add(0o020, sysPath(smuDir+"/smu_args"), sysPath(smuDir+"/mp1_smu_cmd"))
 	}
 	if path := cli.FindCameraPath(); path != "" {
 		targets = append(targets, permTarget{path, 0o020})
 	}
 	// Armoury Crate button input device (Asus WMI hotkeys).
-	inputDirs, _ := filepath.Glob("/sys/class/input/*")
+	inputDirs, _ := filepath.Glob(sysPath("/sys/class/input/*"))
 	for _, dir := range inputDirs {
 		nameBytes, err := os.ReadFile(dir + "/device/name")
 		if err == nil && strings.TrimSpace(string(nameBytes)) == "Asus WMI hotkeys" {
-			add(0o060, "/dev/input/"+filepath.Base(dir))
+			add(0o060, sysPath("/dev/input/"+filepath.Base(dir)))
 		}
 	}
 	return targets
@@ -230,7 +250,7 @@ func applySysfsPerms(group string, undervolt, dryRun bool) error {
 			fmt.Printf("  chgrp %s %s && chmod g+%s %s\n", group, t.Path, modeLetters(t.Bits), t.Path)
 		}
 		if !undervolt {
-			fmt.Printf("  chmod g-w %s/{smu_args,mp1_smu_cmd} (undervolt not enabled)\n", smuDir)
+			fmt.Printf("  chmod g-w %s/{smu_args,mp1_smu_cmd} (undervolt not enabled)\n", sysPath(smuDir))
 		}
 		return nil
 	}
@@ -256,7 +276,7 @@ func applySysfsPerms(group string, undervolt, dryRun bool) error {
 		}
 	}
 	if !undervolt {
-		for _, path := range []string{smuDir + "/smu_args", smuDir + "/mp1_smu_cmd"} {
+		for _, path := range []string{sysPath(smuDir + "/smu_args"), sysPath(smuDir + "/mp1_smu_cmd")} {
 			if fi, statErr := os.Stat(path); statErr == nil && fi.Mode().Perm()&0o022 != 0 {
 				if chErr := os.Chmod(path, fi.Mode().Perm()&^0o022); chErr != nil {
 					failures++

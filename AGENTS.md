@@ -124,7 +124,24 @@ contrib/
 - Zone 0 = keyboard (`0b05:1a30`), Zone 1 = lightbar (`0b05:18c6`). Both are always
   addressed; each physical device silently ignores the other zone's packets.
 - `profile.go` and `batterylimit.go` use path discovery via `/sys/class/*/` rather
-  than hardcoded paths, so udev-chmoded device inodes are used (not the ACPI alias).
+  than hardcoded paths, so udev-chmoded device inodes are used. `FindProfilePath()`
+  **does** fall back to the ACPI aggregate `/sys/firmware/acpi/platform_profile` when
+  no platform-profile class device exposes a `profile` file. Kernels up to at least
+  6.13 keep a single `cur_profile` and create only that aggregate
+  (`sysfs_create_group(acpi_kobj, &platform_profile_group)` in
+  `drivers/acpi/platform_profile.c`), so a 6.12 Z13 has no `/sys/class/platform-profile`
+  at all and the aggregate is the only path. It is an attribute group on the ACPI
+  kobject, not a device, so no udev rule can grant it: `permissionTargets()` must
+  list it explicitly, or setup, the boot service and doctor all skip it while
+  reporting success (`setup_test.go` covers that configuration).
+- **The profile grant can be lost by a module reload**: `platform_profile_remove()`
+  calls `sysfs_remove_group()`, so unloading whichever handler won the single
+  `cur_profile` slot destroys the attribute and the next registration recreates it as
+  `0644 root:root`. Hooking that up needs a `SUBSYSTEM=="module"` rule for
+  `asus_wmi`/`amd_pmf`, which is **unverified**: udev's database holds no
+  `SUBSYSTEM=module` entries on the test machine, and whether the module uevent fires
+  before or after the module's init (i.e. before `platform_profile_register()`) is
+  unknown. Do not claim it works without measuring it.
 - **Permissions have one source**: `permissionTargets()` in `cmd/setup.go`. `setup`
   applies it directly (systemd 259+ does not execute `RUN{program}` on synthetic
   `udevadm trigger` events); the udev rules (real ADD events, incl. module loads)
@@ -454,7 +471,13 @@ The daemon is fully implemented and passing `make build && make test && make lin
 - `z13ctl-plus-perms.service` (system-level oneshot) runs
   `z13ctl-plus setup --perms-only` after `sysinit.target`, because some attributes
   (`BAT*/charge_control_end_threshold`, PPT, cpufreq) appear after every udev event
-  that could grant them.
+  that could grant them, and because `/sys/firmware/acpi/platform_profile` has no udev
+  device to hook at all. This is ordering, not a guarantee: Debian's
+  `systemd-udev-trigger.service` runs `udevadm trigger` **without `--wait`**, so the
+  unit completing says nothing about whether udevd drained its queue, and the profile
+  handler modules are autoloaded by udev rather than by `systemd-modules-load.service`.
+  The attribute appears when the handler probes, so a late handler leaves it ungranted
+  until the next `--perms-only` run.
 
 **To activate on this machine (must be done once after each `sudo z13ctl-plus setup`):**
 ```sh
